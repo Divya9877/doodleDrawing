@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
     <title>Draw AI</title>
 
-    <!-- 🔥 Google Font -->
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
 
     <style>
@@ -26,17 +26,6 @@
             width: 450px;
         }
 
-        h2 {
-            margin-bottom: 5px;
-            color: #333;
-        }
-
-        p {
-            margin-top: 0;
-            color: #777;
-            font-size: 14px;
-        }
-
         canvas {
             border: 2px solid #ddd;
             border-radius: 10px;
@@ -44,22 +33,12 @@
             cursor: crosshair;
         }
 
-        .buttons {
-            margin-top: 15px;
-        }
-
         button {
             margin: 5px;
             padding: 10px 18px;
-            font-size: 14px;
             border-radius: 8px;
             border: none;
             cursor: pointer;
-            transition: 0.3s;
-        }
-
-        button:hover {
-            transform: scale(1.05);
         }
 
         .clear { background: #ff4d4d; color: white; }
@@ -72,9 +51,13 @@
             padding: 10px;
             background: #f3f3f3;
             border-radius: 10px;
-            font-size: 14px;
             text-align: left;
-            min-height: 60px;
+            white-space: pre-wrap;
+        }
+
+        #preview {
+            border-radius: 10px;
+            margin-top: 10px;
         }
     </style>
 </head>
@@ -84,18 +67,26 @@
 <div class="container">
 
     <h2>🎨 Draw AI</h2>
-    <p>Draw something and AI will recognize it ✨</p>
 
     <canvas id="canvas" width="350" height="350"></canvas>
 
-    <div class="buttons">
+    <div>
         <button class="clear" onclick="clearCanvas()">Clear</button>
         <button class="predict" onclick="sendImage()">Predict</button>
         <button class="speak" onclick="speakResult()">🔊 Speak</button>
         <button class="stop" onclick="stopSpeak()">⛔ Stop</button>
     </div>
 
-    <div id="result">Your result will appear here...</div>
+    <!-- Upload Section -->
+    <div style="margin-top:10px;">
+        <input type="file" id="upload" accept="image/*">
+        <button onclick="uploadImage()">📤 Upload & Predict</button>
+    </div>
+
+    <!-- Preview -->
+    <img id="preview" width="200" style="display:none;">
+
+    <div id="result">Draw something...</div>
 
 </div>
 
@@ -104,10 +95,7 @@ const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
 
 let drawing = false;
-let strokes = [];
-let currentStroke = [];
 let lastInfo = "";
-let timeout = null;
 
 // SPEAK
 function speak(text) {
@@ -118,7 +106,7 @@ function speak(text) {
 }
 
 function speakResult() {
-    if (!lastInfo) return alert("No result to speak!");
+    if (!lastInfo) return alert("No result!");
     speak(lastInfo);
 }
 
@@ -126,66 +114,41 @@ function stopSpeak() {
     window.speechSynthesis.cancel();
 }
 
-// REAL-TIME PREDICT
-function autoPredict() {
-    clearTimeout(timeout);
-    timeout = setTimeout(() => {
-        if (strokes.length > 0) sendImage(false);
-    }, 600);
-}
-
 // DRAW
 canvas.addEventListener("mousedown", (e) => {
     drawing = true;
     ctx.beginPath();
     ctx.moveTo(e.offsetX, e.offsetY);
-    currentStroke = [];
 });
 
 canvas.addEventListener("mouseup", () => {
     drawing = false;
-    strokes.push(currentStroke);
 });
 
 canvas.addEventListener("mousemove", (e) => {
     if (!drawing) return;
 
-    const x = e.offsetX;
-    const y = e.offsetY;
-
-    currentStroke.push([x, y]);
-
     ctx.lineWidth = 12;
     ctx.lineCap = "round";
 
-    ctx.lineTo(x, y);
+    ctx.lineTo(e.offsetX, e.offsetY);
     ctx.stroke();
-
-    autoPredict();
 });
 
 // CLEAR
 function clearCanvas() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    strokes = [];
-    lastInfo = "";
-    document.getElementById("result").innerText = "Your result will appear here...";
+    document.getElementById("result").innerText = "Draw something...";
+    document.getElementById("preview").style.display = "none";
 }
 
-// SEND
-function sendImage(showAlert = true) {
-
-    if (strokes.length === 0) {
-        if (showAlert) alert("Draw something!");
-        return;
-    }
-
+// SEND DRAWING
+function sendImage() {
     const tempCanvas = document.createElement("canvas");
     tempCanvas.width = 28;
     tempCanvas.height = 28;
 
     const tempCtx = tempCanvas.getContext("2d");
-
     tempCtx.fillStyle = "white";
     tempCtx.fillRect(0, 0, 28, 28);
     tempCtx.drawImage(canvas, 0, 0, 28, 28);
@@ -202,8 +165,43 @@ function sendImage(showAlert = true) {
         let text = data.label + " (" + data.confidence + "%)\n\n" + data.info;
         document.getElementById("result").innerText = text;
         lastInfo = data.info;
-    })
-    .catch(() => {});
+    });
+}
+
+// UPLOAD IMAGE
+function uploadImage() {
+    const fileInput = document.getElementById("upload");
+    const file = fileInput.files[0];
+
+    if (!file) {
+        alert("Please select an image!");
+        return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = function (e) {
+        const dataURL = e.target.result;
+
+        // Preview
+        const preview = document.getElementById("preview");
+        preview.src = dataURL;
+        preview.style.display = "block";
+
+        fetch("http://127.0.0.1:5000/predict_upload", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ image: dataURL })
+        })
+        .then(res => res.json())
+        .then(data => {
+            let text = data.label + " (" + data.confidence + "%)\n\n" + data.info;
+            document.getElementById("result").innerText = text;
+            lastInfo = data.info;
+        });
+    };
+
+    reader.readAsDataURL(file);
 }
 </script>
 

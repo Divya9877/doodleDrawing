@@ -8,6 +8,7 @@ from PIL import Image
 import io
 import base64
 import tensorflow as tf
+import cv2
 
 from rag_engine import query_rag
 
@@ -18,56 +19,99 @@ CORS(app)
 # 📁 Paths
 # -------------------------------
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "final_model")
-LABELS_PATH = os.path.join(BASE_DIR, "labels.npy")
+
+MODEL1_PATH = os.path.join(BASE_DIR, "final_model")
+LABELS1_PATH = os.path.join(BASE_DIR, "labels.npy")
+
+MODEL2_PATH = os.path.join(BASE_DIR, "doodle_model")
+LABELS2_PATH = os.path.join(BASE_DIR, "doodle_labels.npy")
 
 # -------------------------------
-# 🧠 Load Model
+# 🧠 Load Models
 # -------------------------------
-model = tf.saved_model.load(MODEL_PATH)
-infer = model.signatures["serving_default"]
-labels = np.load(LABELS_PATH, allow_pickle=True)
+model1 = tf.saved_model.load(MODEL1_PATH)
+infer1 = model1.signatures["serving_default"]
+labels1 = np.load(LABELS1_PATH, allow_pickle=True)
 
-print("✅ Model Loaded")
+model2 = tf.saved_model.load(MODEL2_PATH)
+infer2 = model2.signatures["serve"]
+labels2 = np.load(LABELS2_PATH, allow_pickle=True)
+
+print("✅ Both models loaded")
 
 # -------------------------------
-# 🖼️ IMAGE PREPROCESSING (FIXED)
+# ⚙️ Config
+# -------------------------------
+THRESHOLD = 50
+
+# -------------------------------
+# 🖼️ IMAGE PREPROCESSING
 # -------------------------------
 def process_image(data_url):
     image_data = base64.b64decode(data_url.split(',')[1])
     image = Image.open(io.BytesIO(image_data)).convert('L')
 
-    # Resize
-    image = image.resize((28, 28), Image.Resampling.LANCZOS)
-    img = np.array(image)
+    image = image.resize((128, 128), Image.Resampling.LANCZOS)
+    img = np.array(image) / 255.0
 
-    # Normalize
-    img = img / 255.0
-
-    # Invert if background is white
     if np.mean(img) > 0.5:
         img = 1 - img
 
-    # 🔥 CENTERING (VERY IMPORTANT)
-    coords = np.argwhere(img > 0.2)
+    img = cv2.GaussianBlur(img, (3,3), 0)
+    img = (img > np.mean(img)).astype(np.float32)
+
+    coords = np.argwhere(img > 0)
     if coords.size > 0:
         y_min, x_min = coords.min(axis=0)
         y_max, x_max = coords.max(axis=0)
+        img = img[y_min:y_max, x_min:x_max]
 
-        cropped = img[y_min:y_max, x_min:x_max]
+    img = (img * 255).astype(np.uint8)
+    kernel = np.ones((3,3), np.uint8)
+    img = cv2.dilate(img, kernel, iterations=1)
 
-        cropped = Image.fromarray((cropped * 255).astype(np.uint8))
-        cropped = cropped.resize((28, 28), Image.Resampling.LANCZOS)
+    img = Image.fromarray(img)
+    img = img.resize((28, 28), Image.Resampling.LANCZOS)
 
-        img = np.array(cropped) / 255.0
-
-    # reshape
+    img = np.array(img) / 255.0
     img = img.reshape(1, 28, 28, 1).astype(np.float32)
 
     return img
 
 # -------------------------------
-# 🔮 API
+# 🔮 PREDICTION LOGIC
+# -------------------------------
+def predict_from_models(img):
+    input_tensor = tf.convert_to_tensor(img)
+
+    out1 = infer1(keras_tensor=input_tensor)
+    preds1 = list(out1.values())[0].numpy()[0]
+
+    out2 = infer2(keras_tensor=input_tensor)
+    preds2 = list(out2.values())[0].numpy()[0]
+
+    idx1 = int(np.argmax(preds1))
+    idx2 = int(np.argmax(preds2))
+
+    conf1 = float(preds1[idx1])
+    conf2 = float(preds2[idx2])
+
+    label1 = str(labels1[idx1])
+    label2 = str(labels2[idx2])
+
+    print(f"Model1: {label1} ({conf1:.2f})")
+    print(f"Model2: {label2} ({conf2:.2f})")
+
+    if label1 == label2:
+        return label1, ((conf1 + conf2) / 2) * 100
+    else:
+        if conf1 > conf2:
+            return label1, conf1 * 100
+        else:
+            return label2, conf2 * 100
+
+# -------------------------------
+# ✏️ DRAW API
 # -------------------------------
 @app.route('/predict', methods=['POST'])
 def predict():
@@ -75,37 +119,30 @@ def predict():
         data = request.json
         img = process_image(data['image'])
 
-        # Model prediction
-        input_tensor = tf.convert_to_tensor(img)
-        output = infer(input_tensor)
-        preds = list(output.values())[0].numpy()[0]
+        label, confidence = predict_from_models(img)
 
-        # Debug: print all predictions
-        print("\n🔍 Predictions:")
-        for i in range(len(labels)):
-            print(f"{labels[i]} : {preds[i]:.4f}")
+        print(f"✅ Final: {label} ({confidence:.2f}%)")
 
-        # Get best prediction
-        idx = int(np.argmax(preds))
-        confidence = float(preds[idx]) * 100
-        label = str(labels[idx])
-
-        print(f"\n✅ Selected: {label} ({confidence:.2f}%)")
-
-        # 🔥 Confidence filter
-        if confidence < 60:
+        if confidence < THRESHOLD:
             return jsonify({
                 "label": "Uncertain Drawing",
-                "confidence": round(confidence, 2),
+                "confidence": round(float(confidence), 2),
                 "info": "Try drawing more clearly"
             })
 
-        # 🔥 RAG
-        info = query_rag(label)
+        # ✅ RAG ONLY
+        rag_info = query_rag(label)
+
+        if rag_info:
+            print("✅ Using RAG")
+            info = rag_info
+        else:
+            print("⚠️ No info in RAG")
+            info = f"{label} detected. No explanation available."
 
         return jsonify({
             "label": label,
-            "confidence": round(confidence, 2),
+            "confidence": round(float(confidence), 2),
             "info": info
         })
 
@@ -114,7 +151,47 @@ def predict():
         return jsonify({"error": str(e)})
 
 # -------------------------------
-# 🚀 Run
+# 📤 UPLOAD API
+# -------------------------------
+@app.route('/predict_upload', methods=['POST'])
+def predict_upload():
+    try:
+        data = request.json
+        img = process_image(data['image'])
+
+        label, confidence = predict_from_models(img)
+
+        print(f"[UPLOAD] ✅ Final: {label} ({confidence:.2f}%)")
+
+        if confidence < THRESHOLD:
+            return jsonify({
+                "label": "Uncertain Drawing",
+                "confidence": round(float(confidence), 2),
+                "info": "Try uploading a clearer image"
+            })
+
+        # ✅ RAG ONLY
+        rag_info = query_rag(label)
+
+        if rag_info:
+            print("✅ Using RAG")
+            info = rag_info
+        else:
+            print("⚠️ No info in RAG")
+            info = f"{label} detected. No explanation available."
+
+        return jsonify({
+            "label": label,
+            "confidence": round(float(confidence), 2),
+            "info": info
+        })
+
+    except Exception as e:
+        print("❌ Upload Error:", e)
+        return jsonify({"error": str(e)})
+
+# -------------------------------
+# 🚀 RUN
 # -------------------------------
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(debug=False)
