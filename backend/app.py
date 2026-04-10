@@ -9,6 +9,7 @@ import io
 import base64
 import tensorflow as tf
 import cv2
+import requests
 
 from rag_engine import query_rag
 
@@ -43,6 +44,24 @@ print("✅ Both models loaded")
 # ⚙️ Config
 # -------------------------------
 THRESHOLD = 50
+
+# -------------------------------
+# 🤖 LLM FUNCTION (OLLAMA PHI)
+# -------------------------------
+def get_llm_response(prompt):
+    try:
+        response = requests.post(
+            "http://localhost:11434/api/generate",
+            json={
+                "model": "phi",
+                "prompt": prompt,
+                "stream": False
+            }
+        )
+        return response.json().get("response", None)
+    except Exception as e:
+        print("❌ LLM Error:", e)
+        return None
 
 # -------------------------------
 # 🖼️ IMAGE PREPROCESSING
@@ -105,13 +124,10 @@ def predict_from_models(img):
     if label1 == label2:
         return label1, ((conf1 + conf2) / 2) * 100
     else:
-        if conf1 > conf2:
-            return label1, conf1 * 100
-        else:
-            return label2, conf2 * 100
+        return (label1, conf1 * 100) if conf1 > conf2 else (label2, conf2 * 100)
 
 # -------------------------------
-# ✏️ DRAW API
+# ✏️ PREDICT API
 # -------------------------------
 @app.route('/predict', methods=['POST'])
 def predict():
@@ -123,31 +139,55 @@ def predict():
 
         print(f"✅ Final: {label} ({confidence:.2f}%)")
 
-        if confidence < THRESHOLD:
-            return jsonify({
-                "label": "Uncertain Drawing",
-                "confidence": round(float(confidence), 2),
-                "info": "Try drawing more clearly"
-            })
-
-        # ✅ RAG ONLY
-        rag_info = query_rag(label)
-
-        if rag_info:
-            print("✅ Using RAG")
-            info = rag_info
-        else:
-            print("⚠️ No info in RAG")
-            info = f"{label} detected. No explanation available."
-
         return jsonify({
             "label": label,
             "confidence": round(float(confidence), 2),
-            "info": info
+            "info": None  # explanation only after user confirms
         })
 
     except Exception as e:
         print("❌ Error:", e)
+        return jsonify({"error": str(e)})
+
+# -------------------------------
+# 👍 CONFIRM API (LLM FIRST)
+# -------------------------------
+@app.route('/confirm', methods=['POST'])
+def confirm():
+    try:
+        data = request.json
+        label = data['label']
+        correct = data['correct']
+
+        # ❌ User says wrong
+        if not correct:
+            return jsonify({
+                "info": "❌ Please draw again more clearly."
+            })
+
+        # ✅ Use LLM FIRST
+        prompt = f"""
+Explain what a {label} is in simple, clear, and interesting way for a student.
+"""
+
+        info = get_llm_response(prompt)
+
+        # 🔁 fallback to RAG if LLM fails
+        if not info:
+            print("⚠️ LLM failed, using RAG")
+            rag_info = query_rag(label)
+
+            if rag_info:
+                info = rag_info
+            else:
+                info = f"{label} detected."
+
+        return jsonify({
+            "info": info
+        })
+
+    except Exception as e:
+        print("❌ Confirm Error:", e)
         return jsonify({"error": str(e)})
 
 # -------------------------------
@@ -163,27 +203,10 @@ def predict_upload():
 
         print(f"[UPLOAD] ✅ Final: {label} ({confidence:.2f}%)")
 
-        if confidence < THRESHOLD:
-            return jsonify({
-                "label": "Uncertain Drawing",
-                "confidence": round(float(confidence), 2),
-                "info": "Try uploading a clearer image"
-            })
-
-        # ✅ RAG ONLY
-        rag_info = query_rag(label)
-
-        if rag_info:
-            print("✅ Using RAG")
-            info = rag_info
-        else:
-            print("⚠️ No info in RAG")
-            info = f"{label} detected. No explanation available."
-
         return jsonify({
             "label": label,
             "confidence": round(float(confidence), 2),
-            "info": info
+            "info": None
         })
 
     except Exception as e:

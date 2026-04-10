@@ -1,92 +1,96 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>Draw AI</title>
+<meta charset="UTF-8">
+<title>Draw AI</title>
 
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
 
-    <style>
-        body {
-            margin: 0;
-            font-family: 'Poppins', sans-serif;
-            background: linear-gradient(135deg, #667eea, #764ba2);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-        }
+<style>
+body {
+    margin: 0;
+    font-family: 'Poppins', sans-serif;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+}
 
-        .container {
-            background: white;
-            padding: 25px;
-            border-radius: 15px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
-            text-align: center;
-            width: 450px;
-        }
+.container {
+    background: white;
+    padding: 25px;
+    border-radius: 15px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    text-align: center;
+    width: 450px;
+}
 
-        canvas {
-            border: 2px solid #ddd;
-            border-radius: 10px;
-            background: #fff;
-            cursor: crosshair;
-        }
+canvas {
+    border: 2px solid #ddd;
+    border-radius: 10px;
+    background: #fff;
+    cursor: crosshair;
+}
 
-        button {
-            margin: 5px;
-            padding: 10px 18px;
-            border-radius: 8px;
-            border: none;
-            cursor: pointer;
-        }
+button {
+    margin: 5px;
+    padding: 10px 18px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+}
 
-        .clear { background: #ff4d4d; color: white; }
-        .predict { background: #4CAF50; color: white; }
-        .speak { background: #2196F3; color: white; }
-        .stop { background: #555; color: white; }
+.clear { background: #ff4d4d; color: white; }
+.predict { background: #4CAF50; color: white; }
+.speak { background: #2196F3; color: white; }
+.stop { background: #555; color: white; }
 
-        #result {
-            margin-top: 15px;
-            padding: 10px;
-            background: #f3f3f3;
-            border-radius: 10px;
-            text-align: left;
-            white-space: pre-wrap;
-        }
+#result {
+    margin-top: 15px;
+    padding: 10px;
+    background: #f3f3f3;
+    border-radius: 10px;
+    text-align: left;
+    white-space: pre-wrap;
+}
 
-        #preview {
-            border-radius: 10px;
-            margin-top: 10px;
-        }
-    </style>
+/* ✅ NEW: feedback buttons */
+#feedback {
+    margin-top: 10px;
+    display: none;
+}
+</style>
 </head>
 
 <body>
 
 <div class="container">
 
-    <h2>🎨 Draw AI</h2>
+<h2>🎨 Draw AI</h2>
 
-    <canvas id="canvas" width="350" height="350"></canvas>
+<canvas id="canvas" width="350" height="350"></canvas>
 
-    <div>
-        <button class="clear" onclick="clearCanvas()">Clear</button>
-        <button class="predict" onclick="sendImage()">Predict</button>
-        <button class="speak" onclick="speakResult()">🔊 Speak</button>
-        <button class="stop" onclick="stopSpeak()">⛔ Stop</button>
-    </div>
+<div>
+    <button class="clear" onclick="clearCanvas()">Clear</button>
+    <button class="predict" onclick="sendImage()">Predict</button>
+    <button class="speak" onclick="speakResult()">🔊 Speak</button>
+    <button class="stop" onclick="stopSpeak()">⛔ Stop</button>
+    <button onclick="open3D()">🧊 Open 3D View</button>
+</div>
 
-    <!-- Upload Section -->
-    <div style="margin-top:10px;">
-        <input type="file" id="upload" accept="image/*">
-        <button onclick="uploadImage()">📤 Upload & Predict</button>
-    </div>
+<div style="margin-top:10px;">
+    <input type="file" id="upload" accept="image/*">
+    <button onclick="uploadImage()">📤 Upload & Predict</button>
+</div>
 
-    <!-- Preview -->
-    <img id="preview" width="200" style="display:none;">
+<div id="result">Draw something...</div>
 
-    <div id="result">Draw something...</div>
+<!-- ✅ NEW: Feedback Buttons -->
+<div id="feedback">
+    <button onclick="sendFeedback(true)">👍 Correct</button>
+    <button onclick="sendFeedback(false)">❌ Wrong</button>
+</div>
 
 </div>
 
@@ -96,12 +100,37 @@ const ctx = canvas.getContext("2d");
 
 let drawing = false;
 let lastInfo = "";
+let lastLabel = "";
 
-// SPEAK
+// DRAW
+canvas.addEventListener("mousedown", (e) => {
+    drawing = true;
+    ctx.beginPath();
+    ctx.moveTo(e.offsetX, e.offsetY);
+});
+
+canvas.addEventListener("mouseup", () => drawing = false);
+
+canvas.addEventListener("mousemove", (e) => {
+    if (!drawing) return;
+    ctx.lineWidth = 12;
+    ctx.lineCap = "round";
+    ctx.lineTo(e.offsetX, e.offsetY);
+    ctx.stroke();
+});
+
+// CLEAR
+function clearCanvas() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    document.getElementById("result").innerText = "Draw something...";
+    document.getElementById("feedback").style.display = "none";
+}
+
+// SPEECH
 function speak(text) {
+    if (!text) return;
     window.speechSynthesis.cancel();
     const speech = new SpeechSynthesisUtterance(text);
-    speech.lang = "en-US";
     window.speechSynthesis.speak(speech);
 }
 
@@ -114,35 +143,13 @@ function stopSpeak() {
     window.speechSynthesis.cancel();
 }
 
-// DRAW
-canvas.addEventListener("mousedown", (e) => {
-    drawing = true;
-    ctx.beginPath();
-    ctx.moveTo(e.offsetX, e.offsetY);
-});
-
-canvas.addEventListener("mouseup", () => {
-    drawing = false;
-});
-
-canvas.addEventListener("mousemove", (e) => {
-    if (!drawing) return;
-
-    ctx.lineWidth = 12;
-    ctx.lineCap = "round";
-
-    ctx.lineTo(e.offsetX, e.offsetY);
-    ctx.stroke();
-});
-
-// CLEAR
-function clearCanvas() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    document.getElementById("result").innerText = "Draw something...";
-    document.getElementById("preview").style.display = "none";
+// OPEN 3D PAGE
+function open3D() {
+    if (!lastLabel) return alert("Predict first!");
+    window.open(`viewer.html?label=${lastLabel}`, "_blank");
 }
 
-// SEND DRAWING
+// SEND DRAW
 function sendImage() {
     const tempCanvas = document.createElement("canvas");
     tempCanvas.width = 28;
@@ -162,31 +169,51 @@ function sendImage() {
     })
     .then(res => res.json())
     .then(data => {
-        let text = data.label + " (" + data.confidence + "%)\n\n" + data.info;
-        document.getElementById("result").innerText = text;
-        lastInfo = data.info;
+
+        // ✅ SHOW ONLY PREDICTION FIRST
+        document.getElementById("result").innerText =
+            data.label + " (" + data.confidence + "%)\n\nIs this correct?";
+
+        lastLabel = data.label;
+        lastInfo = "";
+
+        // ✅ SHOW BUTTONS
+        document.getElementById("feedback").style.display = "block";
     });
 }
 
-// UPLOAD IMAGE
-function uploadImage() {
-    const fileInput = document.getElementById("upload");
-    const file = fileInput.files[0];
+// ✅ NEW: HANDLE USER FEEDBACK
+function sendFeedback(correct) {
+    fetch("http://127.0.0.1:5000/confirm", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+            label: lastLabel,
+            correct: correct
+        })
+    })
+    .then(res => res.json())
+    .then(data => {
 
-    if (!file) {
-        alert("Please select an image!");
-        return;
-    }
+        document.getElementById("result").innerText =
+            lastLabel + "\n\n" + data.info;
+
+        lastInfo = data.info;
+
+        // ✅ HIDE BUTTONS AFTER CLICK
+        document.getElementById("feedback").style.display = "none";
+    });
+}
+
+// UPLOAD
+function uploadImage() {
+    const file = document.getElementById("upload").files[0];
+    if (!file) return alert("Select image!");
 
     const reader = new FileReader();
 
-    reader.onload = function (e) {
+    reader.onload = function(e) {
         const dataURL = e.target.result;
-
-        // Preview
-        const preview = document.getElementById("preview");
-        preview.src = dataURL;
-        preview.style.display = "block";
 
         fetch("http://127.0.0.1:5000/predict_upload", {
             method: "POST",
@@ -195,9 +222,14 @@ function uploadImage() {
         })
         .then(res => res.json())
         .then(data => {
-            let text = data.label + " (" + data.confidence + "%)\n\n" + data.info;
-            document.getElementById("result").innerText = text;
-            lastInfo = data.info;
+
+            document.getElementById("result").innerText =
+                data.label + " (" + data.confidence + "%)\n\nIs this correct?";
+
+            lastLabel = data.label;
+            lastInfo = "";
+
+            document.getElementById("feedback").style.display = "block";
         });
     };
 
